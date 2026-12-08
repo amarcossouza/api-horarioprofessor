@@ -87,6 +87,15 @@ builder.Services.AddTransient<API_HorarioProfessor.Universidade.Servicos.IOcupac
 builder.Services.AddScoped<API_HorarioProfessor.Universidade.Servicos.IUniversidadeConsultaService, API_HorarioProfessor.Universidade.Servicos.UniversidadeConsultaService>();
 builder.Services.AddScoped<API_HorarioProfessor.Universidade.Servicos.IUniversidadeCadastroService, API_HorarioProfessor.Universidade.Servicos.UniversidadeCadastroService>();
 
+// ---------------- Kit Alegria (tabelas hprof_kit_*) ----------------
+builder.Services.AddSingleton(new API_HorarioProfessor.Kit.KitConexao(
+    connectionString ?? throw new InvalidOperationException("String de conexão não configurada."),
+    builder.Configuration["Kit:ChaveApi"]));
+builder.Services.AddScoped<API_HorarioProfessor.Kit.Servicos.IKitContaService, API_HorarioProfessor.Kit.Servicos.KitContaService>();
+builder.Services.AddScoped<API_HorarioProfessor.Kit.Servicos.IKitEscolaService, API_HorarioProfessor.Kit.Servicos.KitEscolaService>();
+builder.Services.AddScoped<API_HorarioProfessor.Kit.Servicos.IKitCadastroService, API_HorarioProfessor.Kit.Servicos.KitCadastroService>();
+builder.Services.AddScoped<API_HorarioProfessor.Kit.Servicos.IKitDocumentoService, API_HorarioProfessor.Kit.Servicos.KitDocumentoService>();
+
 
 
 // Configurar o logging
@@ -103,6 +112,24 @@ builder.Host.ConfigureLogging(logging =>
 //string pdfFilePath = builder.Configuration.GetSection("PdfFilePaths")[environment];
 
 var app = builder.Build();
+
+// Esquenta a conexao com o banco em segundo plano assim que a API sobe, para que a
+// primeira chamada real (ex.: botao "Processar" da grade) nao caia no tempo de
+// abertura inicial da conexao (mais perceptivel em ambiente local com tunel SSH).
+_ = Task.Run(async () =>
+{
+    try
+    {
+        using var scope = app.Services.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<HorarioProfessorDbContext>();
+        await db.Database.CanConnectAsync();
+        app.Logger.LogInformation("Conexao com o banco aquecida com sucesso.");
+    }
+    catch (Exception ex)
+    {
+        app.Logger.LogWarning(ex, "Nao foi possivel aquecer a conexao com o banco na inicializacao.");
+    }
+});
 
 // A distribuição é iniciada pelos endpoints, não durante a inicialização da API.
 

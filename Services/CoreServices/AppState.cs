@@ -2061,6 +2061,30 @@ namespace API_HorarioProfessor.Services.CoreServices
             }
         }
 
+        // Códigos de série reservados para as turmas EJA (BI, BII, CI, CII, FI, FII),
+        // que não começam com dígito. Mantidos em sincronia com as opções de Série
+        // da tela "Matéria x Aulas por Ano" (código 0-9 continua sendo só dígito).
+        // A ordem importa: os prefixos de 3 letras (BII/CII/FII) são checados antes
+        // dos de 2 letras (BI/CI/FI), para não confundir "BIIA" com "BI".
+        private static readonly (string Prefixo, int Codigo)[] CodigosSerieEja =
+        {
+            ("BII", 12), ("BI", 11),
+            ("CII", 14), ("CI", 13),
+            ("FII", 16), ("FI", 15),
+        };
+
+        // Mapeia o prefixo EJA do nome da turma para o código de série reservado.
+        // Retorna 0 (igual ao comportamento já existente) se não reconhecer o prefixo.
+        private static int MapearSerieEja(string turma)
+        {
+            foreach (var (prefixo, codigo) in CodigosSerieEja)
+            {
+                if (turma.StartsWith(prefixo, StringComparison.OrdinalIgnoreCase))
+                    return codigo;
+            }
+            return 0;
+        }
+
         // Função auxiliar para extrair o ano escolar do nome da turma
         private int ExtrairAnoEscolar(string turma)
         {
@@ -2069,7 +2093,9 @@ namespace API_HorarioProfessor.Services.CoreServices
             {
                 return anoEscolar;
             }
-            return 0; // Retorna 0 se não for possível extrair um ano válido
+
+            // Turmas EJA (BI, BII, CI, CII, FI, FII) não começam com dígito.
+            return MapearSerieEja(turma);
         }
 
 
@@ -7257,6 +7283,11 @@ namespace API_HorarioProfessor.Services.CoreServices
             if (char.IsDigit(turma[0])) // Garante que o primeiro caractere é um dígito
             {
                 anoEscolar = int.Parse(turma.Substring(0, 1));
+            }
+            else
+            {
+                // Turmas EJA (BI, BII, CI, CII, FI, FII) não começam com dígito.
+                anoEscolar = MapearSerieEja(turma);
             }
 
             // Busca a quantidade de aulas programadas para a sigla

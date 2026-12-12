@@ -10,6 +10,12 @@ public sealed class GradeOrigemSnapshotDto
     public List<DisciplinaGradeSnapshotDto> Disciplinas { get; init; } = new();
     public List<RegraGradeSnapshotDto> Regras { get; init; } = new();
     public GradeMatrizesSnapshotDto Matrizes { get; init; } = new();
+
+    /// <summary>
+    /// Posições (turma, slot) travadas: a turma não precisa de professor ali
+    /// (ex.: turma do período Integral com menos horas-aula que as demais).
+    /// </summary>
+    public List<TurmaSlotTravadoSnapshotDto> Travamentos { get; init; } = new();
 }
 
 public sealed class ContextoGradeSnapshotDto
@@ -83,4 +89,14 @@ public sealed class GradeMatrizesSnapshotDto
     public List<List<string>> Quarta { get; init; } = new();
     public List<List<string>> Quinta { get; init; } = new();
     public List<List<string>> Sexta { get; init; } = new();
+}
+
+/// <summary>
+/// Uma posição (turma, slot) travada: nenhum professor é escalado ali, em
+/// nenhum dia da semana.
+/// </summary>
+public sealed class TurmaSlotTravadoSnapshotDto
+{
+    public string Turma { get; init; } = "";
+    public int Slot { get; init; }
 }

@@ -143,8 +143,8 @@ public sealed class KitCadastroService : IKitCadastroService
             ordem++;
             var nova = await cn.ExecuteScalarAsync<long>(
                 """
-                INSERT INTO hprof_kit_atribuicao (id_escola, id_cadastro, id_disciplina, periodo, numero_aulas, jornada, ordem, criado_por)
-                SELECT id_escola, @d, id_disciplina, periodo, numero_aulas, jornada, @o, @u FROM hprof_kit_atribuicao WHERE id = @a;
+                INSERT INTO hprof_kit_atribuicao (id_escola, id_cadastro, id_disciplina, modalidade, materia_sigla, materia_descricao, periodo, numero_aulas, jornada, ordem, criado_por)
+                SELECT id_escola, @d, id_disciplina, modalidade, materia_sigla, materia_descricao, periodo, numero_aulas, jornada, @o, @u FROM hprof_kit_atribuicao WHERE id = @a;
                 SELECT LAST_INSERT_ID();
                 """, new { d = destino, o = ordem, u = usuario, a = a.Id }, tx);
             var turmasAntes = await cn.ExecuteScalarAsync<int>(
@@ -230,14 +230,15 @@ public sealed class KitCadastroService : IKitCadastroService
             "SELECT id_atribuicao AS IdAtribuicao, id_turma AS IdTurma FROM hprof_kit_atribuicaoturma WHERE id_atribuicao IN @ids AND ativo = 1",
             new { ids }, tx)).ToList();
         var celulas = (await cn.QueryAsync<CelulaLinha>(
-            "SELECT id AS Id, id_atribuicao AS IdAtribuicao, opcao AS Opcao, dia AS Dia, aula AS Aula FROM hprof_kit_opcaohorario WHERE id_atribuicao IN @ids AND ativo = 1 ORDER BY dia, aula",
+            "SELECT id AS Id, id_atribuicao AS IdAtribuicao, opcao AS Opcao, dia AS Dia, aula AS Aula, tipo AS Tipo FROM hprof_kit_opcaohorario WHERE id_atribuicao IN @ids AND ativo = 1 ORDER BY dia, aula",
             new { ids }, tx)).ToList();
         return linhas.Select(l => new KitAtribuicaoDto
         {
-            Id = l.Id, IdDisciplina = l.IdDisciplina, Periodo = l.Periodo, NumeroAulas = l.NumeroAulas, Jornada = l.Jornada,
+            Id = l.Id, IdDisciplina = l.IdDisciplina, Modalidade = l.Modalidade, MateriaSigla = l.MateriaSigla, MateriaDescricao = l.MateriaDescricao,
+            Periodo = l.Periodo, NumeroAulas = l.NumeroAulas, Jornada = l.Jornada,
             Turmas = turmas.Where(t => t.IdAtribuicao == l.Id).Select(t => t.IdTurma).ToList(),
-            Opcao1 = celulas.Where(c => c.IdAtribuicao == l.Id && c.Opcao == 1).Select(c => new KitCelulaDto { Dia = c.Dia, Aula = c.Aula }).ToList(),
-            Opcao2 = celulas.Where(c => c.IdAtribuicao == l.Id && c.Opcao == 2).Select(c => new KitCelulaDto { Dia = c.Dia, Aula = c.Aula }).ToList()
+            Opcao1 = celulas.Where(c => c.IdAtribuicao == l.Id && c.Opcao == 1).Select(c => new KitCelulaDto { Dia = c.Dia, Aula = c.Aula, Tipo = c.Tipo }).ToList(),
+            Opcao2 = celulas.Where(c => c.IdAtribuicao == l.Id && c.Opcao == 2).Select(c => new KitCelulaDto { Dia = c.Dia, Aula = c.Aula, Tipo = c.Tipo }).ToList()
         }).ToList();
     }
 
@@ -335,10 +336,12 @@ public sealed class KitCadastroService : IKitCadastroService
                 foreach (var a in atual) Normalizar(a);
                 foreach (var a in novo) Normalizar(a);
                 if (Igual(atual, novo)) return await SemMudancaAsync(tx, cab, atual.Select(a => a.Id));
+                await _escola.SincronizarComSistemaPrincipalAsync(cn, tx, cab.IdEscola, cab.AnoReferencia);
                 await ValidarAtribuicoesAsync(cn, tx, cab, novo);
                 var colunas = novo.Select(a => new KitAtribuicaoColunas
                 {
-                    Id = a.Id, IdDisciplina = a.IdDisciplina, Periodo = a.Periodo, NumeroAulas = a.NumeroAulas, Jornada = a.Jornada
+                    Id = a.Id, IdDisciplina = a.IdDisciplina, Modalidade = a.Modalidade, MateriaSigla = a.MateriaSigla, MateriaDescricao = a.MateriaDescricao,
+                    Periodo = a.Periodo, NumeroAulas = a.NumeroAulas, Jornada = a.Jornada
                 }).ToList();
                 resposta.Ids = await KitTabelas.SincronizarListaAsync(cn, tx, TAtribuicao, e, idCadastro, colunas, usuario);
                 for (var i = 0; i < novo.Count; i++)
@@ -400,6 +403,8 @@ public sealed class KitCadastroService : IKitCadastroService
         a.Opcao2 = a.Opcao2.GroupBy(c => (c.Dia, c.Aula)).Select(g => g.First()).OrderBy(c => c.Dia).ThenBy(c => c.Aula).ToList();
     }
 
+    private static readonly HashSet<string> TiposValidos = new(StringComparer.OrdinalIgnoreCase) { "HL", "HA", "ATPC", "BL", "AC" };
+
     private static async Task ValidarAtribuicoesAsync(IDbConnection cn, IDbTransaction tx, KitCadastroDto cab, List<KitAtribuicaoDto> lista)
     {
         var disciplinas = (await cn.QueryAsync<long>(
@@ -410,6 +415,12 @@ public sealed class KitCadastroService : IKitCadastroService
         var aulasPorPeriodo = (await cn.QueryAsync<KitPeriodoDto>(
             "SELECT periodo AS Periodo, quantidade_aulas AS QuantidadeAulas FROM hprof_kit_escolaperiodo WHERE id_escola = @e AND ano_letivo = @a",
             new { e = cab.IdEscola, a = cab.AnoReferencia }, tx)).ToDictionary(p => p.Periodo, p => p.QuantidadeAulas, StringComparer.OrdinalIgnoreCase);
+        // NAO valida aqui se a materia existe em Matéria x Aulas por Ano: isso e regra de negocio pra
+        // poder MANDAR pro Cadastro de Professor, nao pra poder SALVAR o rascunho aqui no Kit Alegria.
+        // O rascunho (essa funcao roda no autosave) tem que aceitar o que o professor digitou, mesmo que
+        // a combinacao modalidade/materia/periodo ainda nao bata com nada - senao ele perde o que preencheu
+        // so por causa de um card incompleto. Essa checagem cruzada agora fica soh no IntegrarAsync
+        // (clique em "Cadastrar professor"), reportada por item, sem jogar fora os outros cards.
 
         var n = 0;
         foreach (var a in lista)
@@ -426,8 +437,22 @@ public sealed class KitCadastroService : IKitCadastroService
             }
             if (a.Opcao1.Count > 2) throw new KitRegraException($"{nome}: na Opção 1 são no máximo 2 horários.");
             if (a.Opcao2.Count > 2) throw new KitRegraException($"{nome}: na Opção 2 são no máximo 2 horários.");
-            if (a.Opcao1.Any(c1 => a.Opcao2.Any(c2 => c2.Dia == c1.Dia && c2.Aula == c1.Aula)))
-                throw new KitRegraException($"{nome}: a Opção 2 não pode repetir um horário da Opção 1.");
+            // Pode repetir uma celula (mesmo dia/aula) entre Opcao 1 e Opcao 2 - so nao pode as duas opcoes
+            // ficarem EXATAMENTE iguais (mesmo conjunto inteiro de dia/aula, em qualquer ordem). Excecao:
+            // se alguma celula for AC (Acumulo de Cargo) ou BL (Bloqueio), o horario e um compromisso fixo
+            // do professor em outro lugar - ele tem prioridade sobre esse horario independente da opcao,
+            // entao e esperado (e permitido) que Opcao 1 e Opcao 2 fiquem identicas nesse caso.
+            var temAcumuloOuBloqueio = a.Opcao1.Concat(a.Opcao2)
+                .Any(c => c.Tipo is not null && (c.Tipo.Equals("AC", StringComparison.OrdinalIgnoreCase) || c.Tipo.Equals("BL", StringComparison.OrdinalIgnoreCase)));
+            if (!temAcumuloOuBloqueio && a.Opcao1.Count > 0 && a.Opcao1.Count == a.Opcao2.Count)
+            {
+                var conjunto1 = a.Opcao1.Select(c => (c.Dia, c.Aula)).ToHashSet();
+                var conjunto2 = a.Opcao2.Select(c => (c.Dia, c.Aula)).ToHashSet();
+                if (conjunto1.SetEquals(conjunto2))
+                    throw new KitRegraException($"{nome}: a Opção 2 não pode ficar exatamente igual à Opção 1.");
+            }
+            if (a.Opcao1.Concat(a.Opcao2).Any(c => c.Tipo is not null && !TiposValidos.Contains(c.Tipo)))
+                throw new KitRegraException($"{nome}: tipo de célula inválido (use HL, HA, ATPC, BL ou AC).");
             var maxAula = a.Periodo is not null && aulasPorPeriodo.TryGetValue(a.Periodo, out var q) ? q : 15;
             if (a.Opcao1.Concat(a.Opcao2).Any(c => c.Dia is < 1 or > 5 || c.Aula < 1 || c.Aula > maxAula))
                 throw new KitRegraException($"{nome}: horário fora da grade.");
@@ -451,19 +476,27 @@ public sealed class KitCadastroService : IKitCadastroService
 
     private static async Task GravarOpcoesAsync(IDbConnection cn, IDbTransaction tx, int idEscola, KitAtribuicaoDto a, string usuario)
     {
-        var desejadas = a.Opcao1.Select(c => (Opcao: 1, c.Dia, c.Aula)).Concat(a.Opcao2.Select(c => (Opcao: 2, c.Dia, c.Aula))).ToHashSet();
+        var desejadas = a.Opcao1.Select(c => (Opcao: 1, c.Dia, c.Aula, c.Tipo))
+            .Concat(a.Opcao2.Select(c => (Opcao: 2, c.Dia, c.Aula, c.Tipo)))
+            .ToDictionary(d => (d.Opcao, d.Dia, d.Aula), d => d.Tipo);
         var atuais = (await cn.QueryAsync<CelulaLinha>(
-            "SELECT id AS Id, id_atribuicao AS IdAtribuicao, opcao AS Opcao, dia AS Dia, aula AS Aula FROM hprof_kit_opcaohorario WHERE id_atribuicao = @a AND ativo = 1",
+            "SELECT id AS Id, id_atribuicao AS IdAtribuicao, opcao AS Opcao, dia AS Dia, aula AS Aula, tipo AS Tipo FROM hprof_kit_opcaohorario WHERE id_atribuicao = @a AND ativo = 1",
             new { a = a.Id }, tx)).ToList();
-        var sair = atuais.Where(c => !desejadas.Contains((c.Opcao, c.Dia, c.Aula))).Select(c => c.Id).ToList();
+
+        var sair = atuais.Where(c => !desejadas.ContainsKey((c.Opcao, c.Dia, c.Aula))).Select(c => c.Id).ToList();
         if (sair.Count > 0)
             await cn.ExecuteAsync("UPDATE hprof_kit_opcaohorario SET ativo = 0, atualizado_por = @u WHERE id IN @ids", new { ids = sair, u = usuario }, tx);
-        foreach (var d in desejadas.Where(d => !atuais.Any(c => c.Opcao == d.Opcao && c.Dia == d.Dia && c.Aula == d.Aula)))
+
+        foreach (var c in atuais.Where(c => desejadas.TryGetValue((c.Opcao, c.Dia, c.Aula), out var tipoDesejado) && !string.Equals(tipoDesejado, c.Tipo, StringComparison.Ordinal)))
+            await cn.ExecuteAsync("UPDATE hprof_kit_opcaohorario SET tipo = @t, atualizado_por = @u WHERE id = @id",
+                new { t = desejadas[(c.Opcao, c.Dia, c.Aula)], u = usuario, id = c.Id }, tx);
+
+        foreach (var d in desejadas.Where(d => !atuais.Any(c => c.Opcao == d.Key.Opcao && c.Dia == d.Key.Dia && c.Aula == d.Key.Aula)))
             await cn.ExecuteAsync(
                 """
-                INSERT INTO hprof_kit_opcaohorario (id_escola, id_atribuicao, opcao, dia, aula, criado_por) VALUES (@e, @a, @o, @d, @au, @u)
-                ON DUPLICATE KEY UPDATE ativo = 1, atualizado_por = @u
-                """, new { e = idEscola, a = a.Id, o = d.Opcao, d = d.Dia, au = d.Aula, u = usuario }, tx);
+                INSERT INTO hprof_kit_opcaohorario (id_escola, id_atribuicao, opcao, dia, aula, tipo, criado_por) VALUES (@e, @a, @o, @d, @au, @t, @u)
+                ON DUPLICATE KEY UPDATE ativo = 1, tipo = @t, atualizado_por = @u
+                """, new { e = idEscola, a = a.Id, o = d.Key.Opcao, d = d.Key.Dia, au = d.Key.Aula, t = d.Value, u = usuario }, tx);
     }
 
     private sealed class AnoLinha
@@ -493,6 +526,7 @@ public sealed class KitCadastroService : IKitCadastroService
         public int Opcao { get; set; }
         public int Dia { get; set; }
         public int Aula { get; set; }
+        public string? Tipo { get; set; }
     }
 
     private sealed class TurmaEscola

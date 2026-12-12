@@ -60,6 +60,18 @@ public sealed class GradeOrigemSnapshotService : IGradeOrigemSnapshotService
         var nomesTurmas = turmas.Select(t => t.Turmas?.Trim() ?? "")
             .Where(t => t.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
 
+        var idsTurmas = turmas.Select(t => t.TurmaId).Distinct().ToList();
+        var travamentos = idsTurmas.Count == 0
+            ? new List<TurmaHorarioTravadoOrigem>()
+            : (await connection.QueryAsync<TurmaHorarioTravadoOrigem>("""
+                SELECT id_turma AS IdTurma, slot AS Slot
+                  FROM hprof_turmahorariotravado
+                 WHERE id_turma IN @IdsTurmas
+                """, new { IdsTurmas = idsTurmas })).ToList();
+        var nomePorIdTurma = turmas
+            .Where(t => !string.IsNullOrWhiteSpace(t.Turmas))
+            .ToDictionary(t => t.TurmaId, t => t.Turmas!.Trim());
+
         return new GradeOrigemSnapshotDto
         {
             Contexto = new ContextoGradeSnapshotDto
@@ -101,7 +113,14 @@ public sealed class GradeOrigemSnapshotService : IGradeOrigemSnapshotService
                 QuantidadeAulas = d.QuantidadeAulas
             }).ToList(),
             Regras = regras.Select(r => MapearRegra(r, origemRegra, nomesTurmas)).ToList(),
-            Matrizes = CriarMatrizesVazias(quantidadeHorarios, nomesTurmas.Count)
+            Matrizes = CriarMatrizesVazias(quantidadeHorarios, nomesTurmas.Count),
+            Travamentos = travamentos
+                .Where(t => nomePorIdTurma.ContainsKey(t.IdTurma))
+                .Select(t => new TurmaSlotTravadoSnapshotDto
+                {
+                    Turma = nomePorIdTurma[t.IdTurma],
+                    Slot = t.Slot
+                }).ToList()
         };
     }
 
@@ -178,6 +197,12 @@ public sealed class GradeOrigemSnapshotService : IGradeOrigemSnapshotService
         public string? Sigla { get; init; }
         public int TodosOsAnos { get; init; }
         public int QuantidadeAulas { get; init; }
+    }
+
+    private sealed class TurmaHorarioTravadoOrigem
+    {
+        public int IdTurma { get; init; }
+        public int Slot { get; init; }
     }
 
     private sealed class RegraOrigem

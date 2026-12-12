@@ -19,6 +19,13 @@ public interface IKitEscolaService
     Task DesativarDisciplinaAsync(int idEscola, long idDisciplina, string usuario);
     Task<List<KitProfessorEscolaDto>> ListarProfessoresAsync(int idEscola, int ano);
     Task<KitApoioDto> ApoioAsync(IDbConnection cn, int idEscola, int ano);
+
+    /// <summary>
+    /// Traz pro Kit Alegria (hprof_kit_escolaperiodo/hprof_kit_escolaturma) o que já está
+    /// cadastrado no sistema principal (hprof_escolas e hprof_turmapadraoescola), pra não
+    /// precisar cadastrar turma/período duas vezes. Não apaga nada que o Kit já tinha.
+    /// </summary>
+    Task SincronizarComSistemaPrincipalAsync(IDbConnection cn, IDbTransaction? tx, int idEscola, int ano);
 }
 
 /// <summary>Configuração do Kit feita pela escola: cabeçalho, períodos, turmas e disciplinas do ano; lista de professores.</summary>
@@ -136,7 +143,8 @@ public sealed class KitEscolaService : IKitEscolaService
     private static async Task<List<KitTurmaDto>> TurmasAsync(IDbConnection cn, int idEscola, int ano) =>
         (await cn.QueryAsync<KitTurmaDto>(
             """
-            SELECT id AS Id, ano_letivo AS AnoLetivo, periodo AS Periodo, codigo AS Codigo, ordem AS Ordem
+            SELECT id AS Id, ano_letivo AS AnoLetivo, periodo AS Periodo, codigo AS Codigo, ordem AS Ordem,
+                   integral AS Integral
               FROM hprof_kit_escolaturma
              WHERE id_escola = @e AND ano_letivo = @a AND ativo = 1
              ORDER BY FIELD(periodo, 'Manha', 'Tarde', 'Noite', 'Integral'), ordem, codigo
@@ -223,6 +231,21 @@ public sealed class KitEscolaService : IKitEscolaService
             "SELECT id AS Id, nome AS Nome, sigla AS Sigla, ordem AS Ordem FROM hprof_kit_escoladisciplina WHERE id_escola = @e AND ativo = 1 ORDER BY nome",
             new { e = idEscola })).ToList();
 
+    /// <summary>
+    /// Matérias de hprof_materiaaulasporano do ano, pra filtrar no cliente por modalidade+período (igual Turmas/Período).
+    /// DISTINCT porque a mesma Sigla+Modalidade+Periodo se repete uma vez por série/TodosOsAnos (ex.: ART pra 6A, 6B, 6C...);
+    /// pro combo de Matéria do professor isso é uma matéria só, igual a tela clássica de Cadastro de Professor já resolve
+    /// (CadastroProfessorController.GetMaterias faz esse mesmo .Distinct() depois de buscar).
+    /// </summary>
+    private static async Task<List<KitMateriaDto>> MateriasAsync(IDbConnection cn, int idEscola, int ano) =>
+        (await cn.QueryAsync<KitMateriaDto>(
+            """
+            SELECT DISTINCT ModalidadeEscolar AS Modalidade, Periodo AS Periodo, Sigla AS Sigla, Descricao AS Descricao
+              FROM hprof_materiaaulasporano
+             WHERE EscolaId = @e AND AnoLetivo = @a
+             ORDER BY Descricao
+            """, new { e = idEscola, a = ano })).ToList();
+
     public async Task<List<KitDisciplinaDto>> SalvarDisciplinaAsync(int idEscola, KitDisciplinaPedido p)
     {
         var nome = (p.Nome ?? "").Trim();
@@ -267,6 +290,7 @@ public sealed class KitEscolaService : IKitEscolaService
 
     public async Task<KitApoioDto> ApoioAsync(IDbConnection cn, int idEscola, int ano)
     {
+        await SincronizarComSistemaPrincipalAsync(cn, null, idEscola, ano);
         var escola = await cn.QuerySingleOrDefaultAsync<KitEscolaResumoDto>(
             "SELECT EscolaId AS IdEscola, Nome, Endereco, Bairro, Municipio, Estado FROM hprof_escolas WHERE EscolaId = @e",
             new { e = idEscola }) ?? new KitEscolaResumoDto { IdEscola = idEscola };
@@ -276,8 +300,91 @@ public sealed class KitEscolaService : IKitEscolaService
             Cabecalho = await CabecalhoAsync(cn, idEscola, comBrasao: true),
             Periodos = await PeriodosAsync(cn, idEscola, ano, true),
             Turmas = await TurmasAsync(cn, idEscola, ano),
-            Disciplinas = await DisciplinasAsync(cn, idEscola)
+            Disciplinas = await DisciplinasAsync(cn, idEscola),
+            Materias = await MateriasAsync(cn, idEscola, ano)
         };
+    }
+
+    /// <summary>
+    /// Sincroniza período (quantidade de aulas) e turmas do sistema principal (hprof_escolas e
+    /// hprof_turmapadraoescola, a mesma tela "Cadastrar Turmas") pras tabelas do Kit Alegria.
+    /// Igual ao que o diretor faria manualmente em "Períodos"/"Turmas" do Kit - só que automático,
+    /// pra não ter dois cadastros de turma pra manter. Nada é desativado por aqui; se uma turma
+    /// sair do sistema principal, ela só deixa de ser sincronizada, continua existindo no Kit.
+    /// </summary>
+    public async Task SincronizarComSistemaPrincipalAsync(IDbConnection cn, IDbTransaction? tx, int idEscola, int ano)
+    {
+        const string usuario = "sincronizacao-automatica";
+
+        // ---- período: quantidade de aulas de hprof_escolas (Manha/Tarde/Noite) ----
+        var escolaHorarios = await cn.QuerySingleOrDefaultAsync<EscolaHorariosLinha>(
+            "SELECT QuantidadeHorariosManha, QuantidadeHorariosTarde, QuantidadeHorariosNoite FROM hprof_escolas WHERE EscolaId = @e",
+            new { e = idEscola }, tx);
+        if (escolaHorarios is not null)
+        {
+            var periodosComAulas = new (string Periodo, int? Qtd)[]
+            {
+                ("Manha", escolaHorarios.QuantidadeHorariosManha),
+                ("Tarde", escolaHorarios.QuantidadeHorariosTarde),
+                ("Noite", escolaHorarios.QuantidadeHorariosNoite)
+            };
+            foreach (var (periodo, qtd) in periodosComAulas)
+            {
+                if (qtd is null or <= 0) continue;
+                await cn.ExecuteAsync(
+                    """
+                    INSERT INTO hprof_kit_escolaperiodo (id_escola, ano_letivo, periodo, quantidade_aulas, criado_por)
+                    VALUES (@e, @a, @p, @q, @u)
+                    ON DUPLICATE KEY UPDATE quantidade_aulas = VALUES(quantidade_aulas), ativo = 1
+                    """, new { e = idEscola, a = ano, p = periodo, q = qtd, u = usuario }, tx);
+            }
+        }
+
+        // ---- turmas: hprof_turmapadraoescola (a mesma tela "Cadastrar Turmas") ----
+        var turmasSistema = (await cn.QueryAsync<TurmaSistemaLinha>(
+            "SELECT Periodo, Turmas AS Codigo, Integral FROM hprof_turmapadraoescola WHERE IdEscola = @e AND AnoLetivo = @a",
+            new { e = idEscola, a = ano }, tx)).ToList();
+        if (turmasSistema.Count == 0) return;
+        var ordem = await cn.ExecuteScalarAsync<int>(
+            "SELECT COALESCE(MAX(ordem), 0) FROM hprof_kit_escolaturma WHERE id_escola = @e AND ano_letivo = @a", new { e = idEscola, a = ano }, tx);
+        foreach (var t in turmasSistema)
+        {
+            var periodo = KitUtil.Periodo(t.Periodo);
+            var codigo = (t.Codigo ?? "").Trim().ToUpperInvariant();
+            if (codigo.Length == 0) continue;
+            var jaExiste = await cn.ExecuteScalarAsync<long?>(
+                "SELECT id FROM hprof_kit_escolaturma WHERE id_escola = @e AND ano_letivo = @a AND periodo = @p AND codigo = @c",
+                new { e = idEscola, a = ano, p = periodo, c = codigo }, tx);
+            if (jaExiste is not null)
+            {
+                // Atualiza também o Integral/Regular aqui - se o diretor corrigir lá no sistema
+                // principal, o espelho do Kit acompanha na próxima sincronização.
+                await cn.ExecuteAsync(
+                    "UPDATE hprof_kit_escolaturma SET ativo = 1, integral = @i WHERE id = @id",
+                    new { id = jaExiste.Value, i = t.Integral }, tx);
+                continue;
+            }
+            ordem++;
+            await cn.ExecuteAsync(
+                """
+                INSERT INTO hprof_kit_escolaturma (id_escola, ano_letivo, periodo, codigo, ordem, integral, criado_por)
+                VALUES (@e, @a, @p, @c, @o, @i, @u)
+                """, new { e = idEscola, a = ano, p = periodo, c = codigo, o = ordem, i = t.Integral, u = usuario }, tx);
+        }
+    }
+
+    private sealed class EscolaHorariosLinha
+    {
+        public int? QuantidadeHorariosManha { get; set; }
+        public int? QuantidadeHorariosTarde { get; set; }
+        public int? QuantidadeHorariosNoite { get; set; }
+    }
+
+    private sealed class TurmaSistemaLinha
+    {
+        public string Periodo { get; set; } = "";
+        public string Codigo { get; set; } = "";
+        public bool Integral { get; set; }
     }
 
     private static void ValidarAno(int ano)

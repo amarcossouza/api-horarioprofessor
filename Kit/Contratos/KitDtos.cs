@@ -48,6 +48,9 @@ public sealed class KitTurmaDto
     public string Periodo { get; set; } = "";
     public string Codigo { get; set; } = "";
     public int Ordem { get; set; }
+    // Espelha hprof_turmapadraoescola.Integral do sistema principal - pra "carimbar"
+    // Integral/Regular quando o professor lê a turma dele no Kit.
+    public bool Integral { get; set; }
 }
 
 public sealed class KitTurmasPedido
@@ -63,6 +66,15 @@ public sealed class KitImportarAnoPedido
 {
     public int AnoLetivo { get; set; }
     public string? Usuario { get; set; }
+}
+
+/// <summary>Matéria de hprof_materiaaulasporano (mesma fonte do Cadastro de Professor) - uma por modalidade+período.</summary>
+public sealed class KitMateriaDto
+{
+    public string Modalidade { get; set; } = "";
+    public string Periodo { get; set; } = "";
+    public string Sigla { get; set; } = "";
+    public string Descricao { get; set; } = "";
 }
 
 public sealed class KitDisciplinaDto
@@ -329,6 +341,8 @@ public sealed class KitCelulaDto
 {
     public int Dia { get; set; }
     public int Aula { get; set; }
+    /// <summary>HL, HA, ATPC, BL ou AC - igual ao Cadastro de Opções. Null/vazio = célula sem marcação.</summary>
+    public string? Tipo { get; set; }
 }
 
 /// <summary>Colunas de hprof_kit_atribuicao.</summary>
@@ -336,6 +350,9 @@ public sealed class KitAtribuicaoColunas
 {
     public long Id { get; set; }
     public long? IdDisciplina { get; set; }
+    public string? Modalidade { get; set; }
+    public string? MateriaSigla { get; set; }
+    public string? MateriaDescricao { get; set; }
     public string? Periodo { get; set; }
     public int? NumeroAulas { get; set; }
     public string? Jornada { get; set; }
@@ -346,6 +363,9 @@ public sealed class KitAtribuicaoDto
 {
     public long Id { get; set; }
     public long? IdDisciplina { get; set; }
+    public string? Modalidade { get; set; }
+    public string? MateriaSigla { get; set; }
+    public string? MateriaDescricao { get; set; }
     public string? Periodo { get; set; }
     public int? NumeroAulas { get; set; }
     public string? Jornada { get; set; }
@@ -383,6 +403,60 @@ public sealed class KitApoioDto
     public List<KitPeriodoDto> Periodos { get; set; } = new();
     public List<KitTurmaDto> Turmas { get; set; } = new();
     public List<KitDisciplinaDto> Disciplinas { get; set; } = new();
+    public List<KitMateriaDto> Materias { get; set; } = new();
+}
+
+/// <summary>Resultado de uma tentativa de integração Kit Alegria -> hprof_cadastroprofessor.</summary>
+public sealed class KitIntegracaoResultadoDto
+{
+    public int QuantidadeIntegrada { get; set; }
+    public int QuantidadePendente { get; set; }
+    public List<string> Avisos { get; set; } = new();
+    /// <summary>Status de cada card (atribuicao), na mesma ordem em que o professor preencheu, pra tela
+    /// marcar visualmente no grid-resumo o que ja foi lancado, o que ficou pendente e o que deu erro.</summary>
+    public List<KitIntegracaoItemResultadoDto> Itens { get; set; } = new();
+}
+
+public sealed class KitIntegracaoItemResultadoDto
+{
+    /// <summary>Posicao do card na lista de atribuicoes (0-based), igual ao indice usado na tela.</summary>
+    public int Indice { get; set; }
+    public string? MateriaSigla { get; set; }
+    /// <summary>"integrado" | "pendente" | "erro".</summary>
+    public string Situacao { get; set; } = "";
+    public string Mensagem { get; set; } = "";
+}
+
+/// <summary>Um registro da fila hprof_kit_integracaopendente (o que ficou represado pela trava do diretor).</summary>
+public sealed class KitIntegracaoPendenteDto
+{
+    public long Id { get; set; }
+    public int IdEscola { get; set; }
+    public int AnoLetivo { get; set; }
+    public string Periodo { get; set; } = "";
+    public string NomeProfessor { get; set; } = "";
+    public string? Modalidade { get; set; }
+    public string? MateriaSigla { get; set; }
+    public string? MateriaDescricao { get; set; }
+    public int? QuantidadeAula { get; set; }
+    public string? TurmasAtribuidas { get; set; }
+    public string Situacao { get; set; } = "pendente";
+    public DateTime AtualizadoEm { get; set; }
+}
+
+/// <summary>Estado da trava (hprof_kit_bloqueiointegracao) pra uma escola+ano+período.</summary>
+public sealed class KitBloqueioDto
+{
+    public int Ano { get; set; }
+    public string Periodo { get; set; } = "";
+    public bool Bloqueado { get; set; }
+}
+
+public sealed class KitBloqueioPedido
+{
+    public int Ano { get; set; }
+    public string Periodo { get; set; } = "";
+    public bool Bloqueado { get; set; }
 }
 
 public sealed class KitSalvarResposta

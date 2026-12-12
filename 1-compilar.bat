@@ -17,11 +17,11 @@ echo ===================================================================
 echo  OK! Compilou sem erro.
 echo  Proximo passo: gera_deploy.bat  (depois 3-publicar.bat)
 echo ===================================================================
-pause
+if not "%1"=="/auto" pause
 exit /b 0
 
 :erro
 echo.
 echo *** ERRO DE COMPILACAO - veja a mensagem acima. ***
-pause
+if not "%1"=="/auto" pause
 exit /b 1

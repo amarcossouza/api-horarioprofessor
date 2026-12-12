@@ -95,6 +95,7 @@ builder.Services.AddScoped<API_HorarioProfessor.Kit.Servicos.IKitContaService, A
 builder.Services.AddScoped<API_HorarioProfessor.Kit.Servicos.IKitEscolaService, API_HorarioProfessor.Kit.Servicos.KitEscolaService>();
 builder.Services.AddScoped<API_HorarioProfessor.Kit.Servicos.IKitCadastroService, API_HorarioProfessor.Kit.Servicos.KitCadastroService>();
 builder.Services.AddScoped<API_HorarioProfessor.Kit.Servicos.IKitDocumentoService, API_HorarioProfessor.Kit.Servicos.KitDocumentoService>();
+builder.Services.AddScoped<API_HorarioProfessor.Kit.Servicos.IKitIntegracaoService, API_HorarioProfessor.Kit.Servicos.KitIntegracaoService>();
 
 
 

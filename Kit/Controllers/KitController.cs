@@ -19,16 +19,18 @@ public sealed class KitController : ControllerBase, IAsyncActionFilter
     private readonly IKitEscolaService _escola;
     private readonly IKitCadastroService _cadastro;
     private readonly IKitDocumentoService _documentos;
+    private readonly IKitIntegracaoService _integracao;
     private readonly ILogger<KitController> _logger;
 
     public KitController(KitConexao conexao, IKitContaService conta, IKitEscolaService escola, IKitCadastroService cadastro,
-        IKitDocumentoService documentos, ILogger<KitController> logger)
+        IKitDocumentoService documentos, IKitIntegracaoService integracao, ILogger<KitController> logger)
     {
         _conexao = conexao;
         _conta = conta;
         _escola = escola;
         _cadastro = cadastro;
         _documentos = documentos;
+        _integracao = integracao;
         _logger = logger;
     }
 
@@ -126,6 +128,11 @@ public sealed class KitController : ControllerBase, IAsyncActionFilter
     public Task<IActionResult> Documento(long idDocumento, [FromQuery] long? idConta, [FromQuery] int? idEscola) =>
         Executar(() => { ExigirDono(idConta, idEscola); return _documentos.ObterAsync(idDocumento, idConta, idEscola); });
 
+    /// <summary>Botão "Cadastrar professor" do Kit Alegria: tenta integrar a Opção de Horário já salva em hprof_cadastroprofessor.</summary>
+    [HttpPost("cadastro/{idCadastro:long}/integrar")]
+    public Task<IActionResult> Integrar(long idCadastro, [FromQuery] long idConta, [FromQuery] string? usuario) =>
+        Executar(() => _integracao.IntegrarAsync(idCadastro, idConta, usuario ?? "professor"));
+
     /// <summary>Sem dono informado (professor ou escola), nada é devolvido.</summary>
     private static void ExigirDono(long? idConta, int? idEscola)
     {
@@ -146,6 +153,26 @@ public sealed class KitController : ControllerBase, IAsyncActionFilter
 
     [HttpPost("escola/{idEscola:int}/periodos")]
     public Task<IActionResult> SalvarPeriodos(int idEscola, [FromBody] KitPeriodosPedido p) => Executar(() => _escola.SalvarPeriodosAsync(idEscola, p));
+
+    [HttpGet("escola/{idEscola:int}/integracao/bloqueio")]
+    public Task<IActionResult> ObterBloqueio(int idEscola, [FromQuery] int ano, [FromQuery] string periodo) =>
+        Executar(() => _integracao.ObterBloqueioAsync(idEscola, ano, periodo));
+
+    [HttpPost("escola/{idEscola:int}/integracao/bloqueio")]
+    public Task<IActionResult> DefinirBloqueio(int idEscola, [FromBody] KitBloqueioPedido p, [FromQuery] string? usuario) =>
+        Executar(() => _integracao.DefinirBloqueioAsync(idEscola, p, usuario ?? "escola"));
+
+    [HttpGet("escola/{idEscola:int}/integracao/pendentes")]
+    public Task<IActionResult> ListarPendentes(int idEscola, [FromQuery] int ano, [FromQuery] string? periodo) =>
+        Executar(() => _integracao.ListarPendentesAsync(idEscola, ano, periodo));
+
+    [HttpPost("escola/{idEscola:int}/integracao/pendentes/{idPendente:long}/aplicar")]
+    public Task<IActionResult> AplicarPendente(int idEscola, long idPendente, [FromQuery] string? usuario) =>
+        Executar(() => _integracao.AplicarPendenteAsync(idEscola, idPendente, usuario ?? "escola"));
+
+    [HttpPost("escola/{idEscola:int}/integracao/pendentes/{idPendente:long}/descartar")]
+    public Task<IActionResult> DescartarPendente(int idEscola, long idPendente, [FromQuery] string? usuario) =>
+        Executar(() => _integracao.DescartarPendenteAsync(idEscola, idPendente, usuario ?? "escola"));
 
     [HttpGet("escola/{idEscola:int}/turmas")]
     public Task<IActionResult> Turmas(int idEscola, [FromQuery] int ano) => Executar(() => _escola.ListarTurmasAsync(idEscola, ano));
